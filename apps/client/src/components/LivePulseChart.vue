@@ -1,25 +1,25 @@
 <template>
-  <div class="bg-gradient-to-r from-[var(--theme-bg-primary)] to-[var(--theme-bg-secondary)] px-3 py-4 mobile:py-3 shadow-lg">
-    <div class="flex items-center justify-between mb-3 mobile:flex-col mobile:space-y-2 mobile:items-start">
-      <h3 class="text-base mobile:text-sm font-bold text-[var(--theme-primary)] drop-shadow-sm flex items-center">
-        <span class="mr-1.5 text-xl mobile:text-base">📊</span>
-        Live Activity Pulse
+  <div class="px-3 py-1.5 border-b border-[var(--theme-border-primary)] bg-[var(--theme-bg-secondary)]">
+    <div class="flex items-center justify-between mb-1 mobile:flex-col mobile:space-y-1.5 mobile:items-start">
+      <h3 class="text-xs font-semibold text-[var(--theme-primary)] flex items-center">
+        <span class="mr-1 text-sm">📊</span>
+        实时事件脉冲
       </h3>
-      <div class="flex gap-1.5 mobile:w-full mobile:justify-center" role="tablist" aria-label="Time range selector">
+      <div class="flex gap-1 mobile:w-full mobile:justify-end" role="tablist" aria-label="时间范围选择">
         <button
           v-for="(range, index) in timeRanges"
           :key="range"
           @click="setTimeRange(range)"
           @keydown="handleTimeRangeKeyDown($event, index)"
           :class="[
-            'px-3 py-1.5 mobile:px-4 mobile:py-2 text-sm mobile:text-base font-bold rounded-lg transition-all duration-200 min-w-[30px] min-h-[30px] flex items-center justify-center shadow-md hover:shadow-lg transform hover:scale-105 border',
+            'px-2 py-0.5 text-[11px] font-semibold rounded-md transition-all duration-200 min-w-[32px] min-h-[24px] flex items-center justify-center border',
             timeRange === range
-              ? 'bg-gradient-to-r from-[var(--theme-primary)] to-[var(--theme-primary-light)] text-white border-[var(--theme-primary-dark)] drop-shadow-md'
-              : 'bg-[var(--theme-bg-tertiary)] text-[var(--theme-text-primary)] border-[var(--theme-border-primary)] hover:bg-[var(--theme-bg-quaternary)] hover:border-[var(--theme-primary)]'
+              ? 'bg-[var(--theme-primary)] text-white border-[var(--theme-primary-dark)]'
+              : 'bg-[var(--theme-bg-tertiary)] text-[var(--theme-text-primary)] border-[var(--theme-border-primary)] hover:bg-[var(--theme-hover-bg)]'
           ]"
           role="tab"
           :aria-selected="timeRange === range"
-          :aria-label="`Show ${range === '1m' ? '1 minute' : range === '3m' ? '3 minutes' : '5 minutes'} of activity`"
+          :aria-label="`显示最近 ${range} 事件`"
           :tabindex="timeRange === range ? 0 : -1"
         >
           {{ range }}
@@ -38,7 +38,7 @@
       ></canvas>
       <div
         v-if="tooltip.visible"
-        class="absolute bg-gradient-to-r from-[var(--theme-primary)] to-[var(--theme-primary-dark)] text-white px-2 py-1.5 mobile:px-3 mobile:py-2 rounded-lg text-xs mobile:text-sm pointer-events-none z-10 shadow-lg border border-[var(--theme-primary-light)] font-bold drop-shadow-md"
+        class="absolute bg-gradient-to-r from-[var(--theme-primary)] to-[var(--theme-primary-dark)] text-white px-2 py-1 mobile:px-3 mobile:py-2 rounded-lg text-xs mobile:text-sm pointer-events-none z-10 shadow-lg border border-[var(--theme-primary-light)] font-bold drop-shadow-md"
         :style="{ left: tooltip.x + 'px', top: tooltip.y + 'px' }"
       >
         {{ tooltip.text }}
@@ -47,9 +47,9 @@
         v-if="!hasData"
         class="absolute inset-0 flex items-center justify-center"
       >
-        <p class="text-[var(--theme-text-tertiary)] mobile:text-sm text-base font-semibold">
-          <span class="mr-1.5 text-base">⏳</span>
-          Waiting for events...
+        <p class="text-[var(--theme-text-tertiary)] text-sm font-medium">
+          <span class="mr-1 text-sm">⏳</span>
+          等待事件中...
         </p>
       </div>
     </div>
@@ -63,6 +63,7 @@ import { useChartData } from '../composables/useChartData';
 import { createChartRenderer, type ChartDimensions } from '../utils/chartRenderer';
 import { useEventEmojis } from '../composables/useEventEmojis';
 import { useEventColors } from '../composables/useEventColors';
+import { getEventTypeLabel } from '../utils/eventTypeLabel';
 
 const props = defineProps<{
   events: HookEvent[];
@@ -79,7 +80,7 @@ const props = defineProps<{
 
 const canvas = ref<HTMLCanvasElement>();
 const chartContainer = ref<HTMLDivElement>();
-const chartHeight = 96; // Reduced by 33% from 144
+const chartHeight = 64;
 
 const timeRanges: TimeRange[] = ['1m', '3m', '5m'];
 
@@ -104,8 +105,8 @@ const hasData = computed(() => dataPoints.value.some(dp => dp.count > 0));
 
 const chartAriaLabel = computed(() => {
   const totalEvents = dataPoints.value.reduce((sum, dp) => sum + dp.count, 0);
-  const rangeText = timeRange.value === '1m' ? '1 minute' : timeRange.value === '3m' ? '3 minutes' : '5 minutes';
-  return `Activity chart showing ${totalEvents} events over the last ${rangeText}`;
+  const rangeText = timeRange.value === '1m' ? '1分钟' : timeRange.value === '3m' ? '3分钟' : '5分钟';
+  return `最近${rangeText}事件脉冲图，共${totalEvents}条事件`;
 });
 
 const tooltip = ref({
@@ -288,14 +289,14 @@ const handleMouseMove = (event: MouseEvent) => {
     const point = data[barIndex];
     if (point.count > 0) {
       const eventTypesText = Object.entries(point.eventTypes || {})
-        .map(([type, count]) => `${type}: ${count}`)
+        .map(([type, count]) => `${getEventTypeLabel(type, 'full')}: ${count}`)
         .join(', ');
       
       tooltip.value = {
         visible: true,
         x: event.clientX - rect.left,
         y: event.clientY - rect.top - 30,
-        text: `${point.count} events${eventTypesText ? ` (${eventTypesText})` : ''}`
+        text: `${point.count} 条事件${eventTypesText ? `（${eventTypesText}）` : ''}`
       };
       return;
     }

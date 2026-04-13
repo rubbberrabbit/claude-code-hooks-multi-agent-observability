@@ -54,6 +54,14 @@ ps aux | grep -E "bun.*(apps/(server|client))" | grep -v grep | awk '{print $2}'
     fi
 done
 
+# Kill codex bridge processes
+echo -e "\n${YELLOW}Checking for codex bridge processes...${NC}"
+ps aux | grep -E "codex-bridge.py" | grep -v grep | awk '{print $2}' | while read PID; do
+    if [ -n "$PID" ]; then
+        kill -9 $PID 2>/dev/null && echo -e "${GREEN}✅ Killed bridge process $PID${NC}"
+    fi
+done
+
 # Optional: Clear SQLite WAL files
 echo -e "\n${YELLOW}Cleaning up SQLite WAL files...${NC}"
 if [ -f "$PROJECT_ROOT/apps/server/events.db-wal" ]; then

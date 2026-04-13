@@ -114,11 +114,11 @@ export class ChartRenderer {
   private getTimeLabels(timeRange: string): string[] {
     switch (timeRange) {
       case '1m':
-        return ['60s', '45s', '30s', '15s', 'now'];
+        return ['60秒', '45秒', '30秒', '15秒', '现在'];
       case '3m':
-        return ['3m', '2m', '1m', 'now'];
+        return ['3分', '2分', '1分', '现在'];
       case '5m':
-        return ['5m', '4m', '3m', '2m', '1m', 'now'];
+        return ['5分', '4分', '3分', '2分', '1分', '现在'];
       default:
         return [];
     }

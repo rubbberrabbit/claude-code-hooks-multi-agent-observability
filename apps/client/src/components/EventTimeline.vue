@@ -1,16 +1,21 @@
 <template>
-  <div class="flex-1 mobile:h-[50vh] overflow-hidden flex flex-col">
+  <div class="flex-1 min-h-0 overflow-hidden flex flex-col">
     <!-- Fixed Header -->
-    <div class="px-3 py-4 mobile:py-2 bg-gradient-to-r from-[var(--theme-bg-primary)] to-[var(--theme-bg-secondary)] relative z-10" style="box-shadow: 0 4px 20px -2px rgba(0, 0, 0, 0.3), 0 8px 25px -5px rgba(0, 0, 0, 0.2);">
-      <h2 class="text-2xl mobile:text-lg font-bold text-[var(--theme-primary)] text-center drop-shadow-sm">
-        Agent Event Stream
-      </h2>
+    <div class="px-3 py-1 bg-[var(--theme-bg-primary)] border-b border-[var(--theme-border-primary)] relative z-10">
+      <div class="flex items-center justify-between gap-2">
+        <h2 class="text-sm font-semibold text-[var(--theme-primary)]">
+          事件时间线
+        </h2>
+        <div class="text-[11px] text-[var(--theme-text-tertiary)]">
+          {{ filteredEvents.length }} 条
+        </div>
+      </div>
     </div>
     
     <!-- Scrollable Event List -->
     <div 
       ref="scrollContainer"
-      class="flex-1 overflow-y-auto px-3 py-3 mobile:px-2 mobile:py-1.5 relative"
+      class="flex-1 overflow-y-auto px-2 py-1.5 mobile:px-1.5 mobile:py-1 relative"
       @scroll="handleScroll"
     >
       <TransitionGroup
@@ -30,10 +35,10 @@
         />
       </TransitionGroup>
       
-      <div v-if="filteredEvents.length === 0" class="text-center py-8 mobile:py-6 text-[var(--theme-text-tertiary)]">
-        <div class="text-4xl mobile:text-3xl mb-3">🔳</div>
-        <p class="text-lg mobile:text-base font-semibold text-[var(--theme-primary)] mb-1.5">No events to display</p>
-        <p class="text-base mobile:text-sm">Events will appear here as they are received</p>
+      <div v-if="filteredEvents.length === 0" class="text-center py-6 text-[var(--theme-text-tertiary)]">
+        <div class="text-3xl mb-2">🔳</div>
+        <p class="text-sm font-semibold text-[var(--theme-primary)] mb-1">暂无可展示事件</p>
+        <p class="text-xs">新事件到来后会实时显示</p>
       </div>
     </div>
   </div>

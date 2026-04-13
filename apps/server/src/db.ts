@@ -1,4 +1,4 @@
-import { Database } from 'bun:sqlite';
+import { Database, type SQLQueryBindings } from 'bun:sqlite';
 import type { HookEvent, FilterOptions, Theme, ThemeSearchQuery } from './types';
 
 let db: Database;
@@ -190,24 +190,26 @@ export function insertTheme(theme: Theme): Theme {
 }
 
 export function updateTheme(id: string, updates: Partial<Theme>): boolean {
-  const allowedFields = ['displayName', 'description', 'colors', 'isPublic', 'updatedAt', 'tags'];
-  const setClause = Object.keys(updates)
-    .filter(key => allowedFields.includes(key))
+  const allowedFields = ['displayName', 'description', 'colors', 'isPublic', 'updatedAt', 'tags'] as const;
+  type UpdatableField = (typeof allowedFields)[number];
+  const updateKeys = (Object.keys(updates) as Array<keyof Theme>)
+    .filter((key): key is UpdatableField => (allowedFields as readonly string[]).includes(key))
+    .filter(key => updates[key] !== undefined);
+  const setClause = updateKeys
     .map(key => `${key} = ?`)
     .join(', ');
   
   if (!setClause) return false;
   
-  const values = Object.keys(updates)
-    .filter(key => allowedFields.includes(key))
-    .map(key => {
+  const values: SQLQueryBindings[] = updateKeys
+    .map((key): SQLQueryBindings => {
       if (key === 'colors' || key === 'tags') {
-        return JSON.stringify(updates[key as keyof Theme]);
+        return JSON.stringify(updates[key] ?? null);
       }
       if (key === 'isPublic') {
-        return updates[key as keyof Theme] ? 1 : 0;
+        return updates[key] ? 1 : 0;
       }
-      return updates[key as keyof Theme];
+      return (updates[key] as string | number | null | undefined) ?? null;
     });
   
   const stmt = db.prepare(`UPDATE themes SET ${setClause} WHERE id = ?`);

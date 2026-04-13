@@ -57,6 +57,29 @@ cd "$PROJECT_ROOT/apps/client"
 bun run dev &
 CLIENT_PID=$!
 
+# Start legacy codex bridge (optional, disabled by default because server has built-in ingestor)
+ENABLE_CODEX_BRIDGE="${ENABLE_CODEX_BRIDGE:-0}"
+BRIDGE_PID=""
+if [[ "$ENABLE_CODEX_BRIDGE" == "1" ]]; then
+    if [ -d "$HOME/.codex/sessions" ] && [ -f "$PROJECT_ROOT/scripts/codex-bridge.py" ]; then
+        PYTHON_BIN="${PYTHON_BIN:-/Users/jude/.codex/venv/bin/python}"
+        if [ -x "$PYTHON_BIN" ]; then
+            mkdir -p "$PROJECT_ROOT/logs"
+            echo -e "\n${GREEN}Starting codex bridge...${NC}"
+            cd "$PROJECT_ROOT"
+            "$PYTHON_BIN" -u "$PROJECT_ROOT/scripts/codex-bridge.py" --tail-lines "${CODEX_BRIDGE_TAIL_LINES:-200}" > "$PROJECT_ROOT/logs/codex-bridge.log" 2>&1 &
+            BRIDGE_PID=$!
+            echo -e "${GREEN}✅ Codex bridge started${NC}"
+        else
+            echo -e "${YELLOW}⚠️  Codex bridge skipped (python not found: $PYTHON_BIN)${NC}"
+        fi
+    else
+        echo -e "${YELLOW}⚠️  Codex bridge skipped (no ~/.codex/sessions or missing script)${NC}"
+    fi
+else
+    echo -e "${YELLOW}ℹ️  Legacy codex bridge disabled (server built-in ingestor is active).${NC}"
+fi
+
 # Wait for client to be ready
 echo -e "${YELLOW}Waiting for client to start...${NC}"
 for i in {1..10}; do
@@ -79,6 +102,10 @@ echo
 echo -e "📝 Process IDs:"
 echo -e "   Server PID: ${YELLOW}$SERVER_PID${NC}"
 echo -e "   Client PID: ${YELLOW}$CLIENT_PID${NC}"
+if [ -n "$BRIDGE_PID" ]; then
+    echo -e "   Bridge PID: ${YELLOW}$BRIDGE_PID${NC}"
+    echo -e "   Bridge Log: ${YELLOW}$PROJECT_ROOT/logs/codex-bridge.log${NC}"
+fi
 echo
 echo -e "To stop the system, run: ${YELLOW}./scripts/reset-system.sh${NC}"
 echo -e "To test the system, run: ${YELLOW}./scripts/test-system.sh${NC}"
@@ -90,6 +117,9 @@ cleanup() {
     echo -e "\n${YELLOW}Shutting down...${NC}"
     kill $SERVER_PID 2>/dev/null
     kill $CLIENT_PID 2>/dev/null
+    if [ -n "$BRIDGE_PID" ]; then
+        kill $BRIDGE_PID 2>/dev/null
+    fi
     echo -e "${GREEN}✅ Stopped all processes${NC}"
     exit 0
 }
@@ -97,5 +127,5 @@ cleanup() {
 # Set up trap to cleanup on Ctrl+C
 trap cleanup INT
 
-# Wait for both processes
+# Wait for both core processes
 wait $SERVER_PID $CLIENT_PID

@@ -119,6 +119,27 @@ Run git ls-files to understand the codebase.
 cp -R .claude <directory of your codebase you want to emit events from>
 ```
 
+## 🔌 Codex Ingestor (Built-in Server Mode)
+
+Codex is now supported directly by the server.  
+`apps/server` will automatically poll `~/.codex/sessions/**/rollout-*.jsonl` and ingest events without launching a separate bridge process.
+
+```bash
+# 1) Start observability system (server includes Codex ingestor)
+cd /Users/jude/Documents/Ideas/TaskX/claude-code-hooks-multi-agent-observability
+./scripts/start-system.sh
+```
+
+Optional environment variables:
+
+```bash
+CODEX_SESSIONS_DIR=/path/to/sessions
+CODEX_BRIDGE_TAIL_LINES=300
+CODEX_BRIDGE_POLL_INTERVAL=1
+```
+
+Legacy external bridge script still exists (`scripts/codex-bridge.py`) for compatibility/debug use, but `start-system.sh` no longer starts it by default.
+
 ## 📁 Project Structure
 
 ```

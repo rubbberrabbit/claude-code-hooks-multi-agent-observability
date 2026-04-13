@@ -1,5 +1,7 @@
 import { initDatabase, insertEvent, getFilterOptions, getRecentEvents } from './db';
 import type { HookEvent } from './types';
+import { startCodexIngestor } from './codexIngestor';
+import { enrichEventWithSessionThreadName, normalizeEventSourceApp } from './sessionThreadNames';
 import { 
   createTheme, 
   updateThemeById, 
@@ -16,6 +18,37 @@ initDatabase();
 
 // Store WebSocket clients
 const wsClients = new Set<any>();
+
+function readPathParam(pathname: string, index: number): string {
+  return pathname.split('/')[index] ?? '';
+}
+
+function isHookEvent(value: unknown): value is HookEvent {
+  if (!value || typeof value !== 'object') return false;
+  const candidate = value as Record<string, unknown>;
+  return (
+    typeof candidate.source_app === 'string' &&
+    typeof candidate.session_id === 'string' &&
+    typeof candidate.hook_event_type === 'string' &&
+    Boolean(candidate.payload) &&
+    typeof candidate.payload === 'object'
+  );
+}
+
+function persistAndBroadcast(event: HookEvent): HookEvent {
+  const normalizedEvent = normalizeEventSourceApp(event);
+  const enrichedEvent = enrichEventWithSessionThreadName(normalizedEvent);
+  const savedEvent = insertEvent(enrichedEvent);
+  const message = JSON.stringify({ type: 'event', data: savedEvent });
+  wsClients.forEach(client => {
+    try {
+      client.send(message);
+    } catch {
+      wsClients.delete(client);
+    }
+  });
+  return savedEvent;
+}
 
 // Create Bun server with HTTP and WebSocket support
 const server = Bun.serve({
@@ -39,7 +72,14 @@ const server = Bun.serve({
     // POST /events - Receive new events
     if (url.pathname === '/events' && req.method === 'POST') {
       try {
-        const event: HookEvent = await req.json();
+        const body: unknown = await req.json();
+        if (!isHookEvent(body)) {
+          return new Response(JSON.stringify({ error: 'Invalid event schema' }), {
+            status: 400,
+            headers: { ...headers, 'Content-Type': 'application/json' }
+          });
+        }
+        const event: HookEvent = body;
         
         // Validate required fields
         if (!event.source_app || !event.session_id || !event.hook_event_type || !event.payload) {
@@ -49,19 +89,8 @@ const server = Bun.serve({
           });
         }
         
-        // Insert event into database
-        const savedEvent = insertEvent(event);
-        
-        // Broadcast to all WebSocket clients
-        const message = JSON.stringify({ type: 'event', data: savedEvent });
-        wsClients.forEach(client => {
-          try {
-            client.send(message);
-          } catch (err) {
-            // Client disconnected, remove from set
-            wsClients.delete(client);
-          }
-        });
+        // Insert and broadcast
+        const savedEvent = persistAndBroadcast(event);
         
         return new Response(JSON.stringify(savedEvent), {
           headers: { ...headers, 'Content-Type': 'application/json' }
@@ -86,7 +115,9 @@ const server = Bun.serve({
     // GET /events/recent - Get recent events
     if (url.pathname === '/events/recent' && req.method === 'GET') {
       const limit = parseInt(url.searchParams.get('limit') || '100');
-      const events = getRecentEvents(limit);
+      const events = getRecentEvents(limit)
+        .map(event => normalizeEventSourceApp(event))
+        .map(event => enrichEventWithSessionThreadName(event));
       return new Response(JSON.stringify(events), {
         headers: { ...headers, 'Content-Type': 'application/json' }
       });
@@ -137,7 +168,7 @@ const server = Bun.serve({
     
     // GET /api/themes/:id - Get a specific theme
     if (url.pathname.startsWith('/api/themes/') && req.method === 'GET') {
-      const id = url.pathname.split('/')[3];
+      const id = readPathParam(url.pathname, 3);
       if (!id) {
         return new Response(JSON.stringify({ 
           success: false, 
@@ -158,7 +189,7 @@ const server = Bun.serve({
     
     // PUT /api/themes/:id - Update a theme
     if (url.pathname.startsWith('/api/themes/') && req.method === 'PUT') {
-      const id = url.pathname.split('/')[3];
+      const id = readPathParam(url.pathname, 3);
       if (!id) {
         return new Response(JSON.stringify({ 
           success: false, 
@@ -192,7 +223,7 @@ const server = Bun.serve({
     
     // DELETE /api/themes/:id - Delete a theme
     if (url.pathname.startsWith('/api/themes/') && req.method === 'DELETE') {
-      const id = url.pathname.split('/')[3];
+      const id = readPathParam(url.pathname, 3);
       if (!id) {
         return new Response(JSON.stringify({ 
           success: false, 
@@ -215,7 +246,16 @@ const server = Bun.serve({
     
     // GET /api/themes/:id/export - Export a theme
     if (url.pathname.match(/^\/api\/themes\/[^\/]+\/export$/) && req.method === 'GET') {
-      const id = url.pathname.split('/')[3];
+      const id = readPathParam(url.pathname, 3);
+      if (!id) {
+        return new Response(JSON.stringify({
+          success: false,
+          error: 'Theme ID is required'
+        }), {
+          status: 400,
+          headers: { ...headers, 'Content-Type': 'application/json' }
+        });
+      }
       
       const result = await exportThemeById(id);
       if (!result.success) {
@@ -288,7 +328,9 @@ const server = Bun.serve({
       wsClients.add(ws);
       
       // Send recent events on connection
-      const events = getRecentEvents(50);
+      const events = getRecentEvents(50)
+        .map(event => normalizeEventSourceApp(event))
+        .map(event => enrichEventWithSessionThreadName(event));
       ws.send(JSON.stringify({ type: 'initial', data: events }));
     },
     
@@ -300,11 +342,6 @@ const server = Bun.serve({
     close(ws) {
       console.log('WebSocket client disconnected');
       wsClients.delete(ws);
-    },
-    
-    error(ws, error) {
-      console.error('WebSocket error:', error);
-      wsClients.delete(ws);
     }
   }
 });
@@ -312,3 +349,18 @@ const server = Bun.serve({
 console.log(`🚀 Server running on http://localhost:${server.port}`);
 console.log(`📊 WebSocket endpoint: ws://localhost:${server.port}/stream`);
 console.log(`📮 POST events to: http://localhost:${server.port}/events`);
+
+// Built-in Codex ingestor (reads ~/.codex/sessions/*.jsonl and emits internal events)
+const stopCodexIngestor = startCodexIngestor((event) => {
+  persistAndBroadcast(event);
+});
+
+process.on('SIGINT', () => {
+  stopCodexIngestor?.();
+  process.exit(0);
+});
+
+process.on('SIGTERM', () => {
+  stopCodexIngestor?.();
+  process.exit(0);
+});
