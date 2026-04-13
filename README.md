@@ -1,409 +1,194 @@
-# Multi-Agent Observability System
+# Multi-Agent Observability（TaskX 改造版）
 
-> **Note**: This repository is forked from [disler/claude-code-hooks-multi-agent-observability](https://github.com/disler/claude-code-hooks-multi-agent-observability). All original credit goes to the original authors.
+> Fork 自 [disler/claude-code-hooks-multi-agent-observability](https://github.com/disler/claude-code-hooks-multi-agent-observability)，在此基础上做了多来源采集与产品化 UI 改造。
 
-Real-time monitoring and visualization for Claude Code agents through comprehensive hook event tracking. You can watch the [full breakdown here](https://youtu.be/9ijnN985O_c).
+这是一个面向多 Agent 场景的可观测面板：统一展示 **Claude Hook 事件**、**Codex 本地会话事件**，并支持 **Paseo 会话识别与标题映射**。
 
-## 🎯 Overview
+---
 
-This system provides complete observability into Claude Code agent behavior by capturing, storing, and visualizing Claude Code [Hook events](https://docs.anthropic.com/en/docs/claude-code/hooks) in real-time. It enables monitoring of multiple concurrent agents with session tracking, event filtering, and live updates. 
+## 核心能力
 
-<img src="images/app.png" alt="Multi-Agent Observability Dashboard" style="max-width: 800px; width: 100%;">
+- **多来源接入**
+  - Claude：通过 `.claude/hooks/send_event.py` 主动上报 `POST /events`
+  - Codex：服务端内置 ingestor，自动轮询 `~/.codex/sessions/**/rollout-*.jsonl`
+  - Paseo：自动识别 `source_app=paseo`，并读取 `~/.paseo/agents/**/*.json` 标题
+- **三种视图**
+  - 控制台：工作区 → 会话 → 任务卡（按 run）
+  - 时间线：高密度事件流 + 筛选 + 脉冲图
+  - 像素看板：活跃会话（15m）状态展示
+- **任务导向展示**
+  - 任务状态：运行中 / 已完成 / 用户停止
+  - 未读红点：只在“任务从进行中进入非运行状态”时计数
+  - 任务卡双色：用户输入（蓝）/ 模型回复（绿），各最多三行
+- **会话标题增强**
+  - Codex：从 `~/.codex/session_index.jsonl` 读取 `thread_name`
+  - Paseo：从 `~/.paseo/agents/**/*.json` 读取 `title`
 
-## 🏗️ Architecture
+---
 
+## 架构
+
+```text
+Claude Hooks / Codex Rollout Logs
+        │
+        ▼
+Bun Server (apps/server)
+  ├─ HTTP: /events
+  ├─ WS:   /stream
+  ├─ DB:   SQLite(events.db)
+  └─ Codex Ingestor + Session Title Enrichment
+        │
+        ▼
+Vue Client (apps/client)
+  ├─ 控制台视图
+  ├─ 时间线视图
+  └─ 像素看板
 ```
-Claude Agents → Hook Scripts → HTTP POST → Bun Server → SQLite → WebSocket → Vue Client
-```
 
-![Agent Data Flow Animation](images/AgentDataFlowV2.gif)
+---
 
-## 📋 Setup Requirements
+## 快速启动
 
-Before getting started, ensure you have the following installed:
-
-- **[Claude Code](https://docs.anthropic.com/en/docs/claude-code)** - Anthropic's official CLI for Claude
-- **[Astral uv](https://docs.astral.sh/uv/)** - Fast Python package manager (required for hook scripts)
-- **[Bun](https://bun.sh/)**, **npm**, or **yarn** - For running the server and client
-- **Anthropic API Key** - Set as `ANTHROPIC_API_KEY` environment variable
-- **OpenAI API Key** (optional) - For multi-model support with just-prompt MCP tool
-- **ElevenLabs API Key** (optional) - For audio features
-
-### Configure .claude Directory
-
-To setup observability in your repo,we need to copy the .claude directory to your project root.
-
-To integrate the observability hooks into your projects:
-
-1. **Copy the entire `.claude` directory to your project root:**
-   ```bash
-   cp -R .claude /path/to/your/project/
-   ```
-
-2. **Update the `settings.json` configuration:**
-   
-   Open `.claude/settings.json` in your project and modify the `source-app` parameter to identify your project:
-   
-   ```json
-   {
-     "hooks": {
-       "PreToolUse": [{
-         "matcher": "",
-         "hooks": [
-           {
-             "type": "command",
-             "command": "uv run .claude/hooks/pre_tool_use.py"
-           },
-           {
-             "type": "command",
-             "command": "uv run .claude/hooks/send_event.py --source-app YOUR_PROJECT_NAME --event-type PreToolUse --summarize"
-           }
-         ]
-       }],
-       "PostToolUse": [{
-         "matcher": "",
-         "hooks": [
-           {
-             "type": "command",
-             "command": "uv run .claude/hooks/post_tool_use.py"
-           },
-           {
-             "type": "command",
-             "command": "uv run .claude/hooks/send_event.py --source-app YOUR_PROJECT_NAME --event-type PostToolUse --summarize"
-           }
-         ]
-       }],
-       "UserPromptSubmit": [{
-         "hooks": [
-           {
-             "type": "command",
-             "command": "uv run .claude/hooks/user_prompt_submit.py --log-only"
-           },
-           {
-             "type": "command",
-             "command": "uv run .claude/hooks/send_event.py --source-app YOUR_PROJECT_NAME --event-type UserPromptSubmit --summarize"
-           }
-         ]
-       }]
-       // ... (similar patterns for Notification, Stop, SubagentStop, PreCompact)
-     }
-   }
-   ```
-   
-   Replace `YOUR_PROJECT_NAME` with a unique identifier for your project (e.g., `my-api-server`, `react-app`, etc.).
-
-3. **Ensure the observability server is running:**
-   ```bash
-   # From the observability project directory (this codebase)
-   ./scripts/start-system.sh
-   ```
-
-Now your project will send events to the observability system whenever Claude Code performs actions.
-
-## 🚀 Quick Start
-
-You can quickly view how this works by running this repositories .claude setup.
+### 1) 安装依赖
 
 ```bash
-# 1. Start both server and client
-./scripts/start-system.sh
-
-# 2. Open http://localhost:5173 in your browser
-
-# 3. Open Claude Code and run the following command:
-Run git ls-files to understand the codebase.
-
-# 4. Watch events stream in the client
-
-# 5. Copy the .claude folder to other projects you want to emit events from.
-cp -R .claude <directory of your codebase you want to emit events from>
+cd apps/server && bun install
+cd ../client && bun install
+cd ../..
 ```
 
-## 🔌 Codex Ingestor (Built-in Server Mode)
-
-Codex is now supported directly by the server.  
-`apps/server` will automatically poll `~/.codex/sessions/**/rollout-*.jsonl` and ingest events without launching a separate bridge process.
+### 2) 一键启动
 
 ```bash
-# 1) Start observability system (server includes Codex ingestor)
-cd /Users/jude/Documents/Ideas/TaskX/claude-code-hooks-multi-agent-observability
 ./scripts/start-system.sh
 ```
 
-Optional environment variables:
+启动后访问：
+
+- Client: `http://localhost:5173`
+- Server: `http://localhost:4000`
+- WebSocket: `ws://localhost:4000/stream`
+
+停止：
 
 ```bash
-CODEX_SESSIONS_DIR=/path/to/sessions
+./scripts/reset-system.sh
+```
+
+---
+
+## 数据接入方式
+
+### A. Claude Hook（主动上报）
+
+将仓库内 `.claude/` 拷贝到你的项目根目录，并在 `.claude/settings.json` 配置 hook 命令，把事件发到本服务 `POST /events`。
+
+关键脚本：
+
+- `.claude/hooks/send_event.py`
+- `.claude/hooks/pre_tool_use.py`
+- `.claude/hooks/post_tool_use.py`
+- `.claude/hooks/user_prompt_submit.py`
+- `.claude/hooks/stop.py`
+
+### B. Codex（服务端内置采集）
+
+无需额外 bridge，服务端默认自动采集：
+
+- 日志来源：`~/.codex/sessions/**/rollout-*.jsonl`
+- 标题来源：`~/.codex/session_index.jsonl`
+
+可选环境变量：
+
+```bash
+CODEX_SESSIONS_DIR=/path/to/.codex/sessions
+CODEX_SESSION_INDEX=/path/to/session_index.jsonl
 CODEX_BRIDGE_TAIL_LINES=300
 CODEX_BRIDGE_POLL_INTERVAL=1
 ```
 
-Legacy external bridge script still exists (`scripts/codex-bridge.py`) for compatibility/debug use, but `start-system.sh` no longer starts it by default.
+### C. Paseo（来源识别 + 标题映射）
 
-## 📁 Project Structure
+- 当 Codex rollout 中 `session_meta.payload.originator` 为 `paseo` 时，事件会被标注为 `source_app=paseo`
+- Paseo 标题读取目录：`~/.paseo/agents/**/*.json`
 
-```
-claude-code-hooks-multi-agent-observability/
-│
-├── apps/                    # Application components
-│   ├── server/             # Bun TypeScript server
-│   │   ├── src/
-│   │   │   ├── index.ts    # Main server with HTTP/WebSocket endpoints
-│   │   │   ├── db.ts       # SQLite database management & migrations
-│   │   │   └── types.ts    # TypeScript interfaces
-│   │   ├── package.json
-│   │   └── events.db       # SQLite database (gitignored)
-│   │
-│   └── client/             # Vue 3 TypeScript client
-│       ├── src/
-│       │   ├── App.vue     # Main app with theme & WebSocket management
-│       │   ├── components/
-│       │   │   ├── EventTimeline.vue      # Event list with auto-scroll
-│       │   │   ├── EventRow.vue           # Individual event display
-│       │   │   ├── FilterPanel.vue        # Multi-select filters
-│       │   │   ├── ChatTranscriptModal.vue # Chat history viewer
-│       │   │   ├── StickScrollButton.vue  # Scroll control
-│       │   │   └── LivePulseChart.vue     # Real-time activity chart
-│       │   ├── composables/
-│       │   │   ├── useWebSocket.ts        # WebSocket connection logic
-│       │   │   ├── useEventColors.ts      # Color assignment system
-│       │   │   ├── useChartData.ts        # Chart data aggregation
-│       │   │   └── useEventEmojis.ts      # Event type emoji mapping
-│       │   ├── utils/
-│       │   │   └── chartRenderer.ts       # Canvas chart rendering
-│       │   └── types.ts    # TypeScript interfaces
-│       ├── .env.sample     # Environment configuration template
-│       └── package.json
-│
-├── .claude/                # Claude Code integration
-│   ├── hooks/             # Hook scripts (Python with uv)
-│   │   ├── send_event.py  # Universal event sender
-│   │   ├── pre_tool_use.py    # Tool validation & blocking
-│   │   ├── post_tool_use.py   # Result logging
-│   │   ├── notification.py    # User interaction events
-│   │   ├── user_prompt_submit.py # User prompt logging & validation
-│   │   ├── stop.py           # Session completion
-│   │   └── subagent_stop.py  # Subagent completion
-│   │
-│   └── settings.json      # Hook configuration
-│
-├── scripts/               # Utility scripts
-│   ├── start-system.sh   # Launch server & client
-│   ├── reset-system.sh   # Stop all processes
-│   └── test-system.sh    # System validation
-│
-└── logs/                 # Application logs (gitignored)
-```
-
-## 🔧 Component Details
-
-### 1. Hook System (`.claude/hooks/`)
-
-> If you want to master claude code hooks watch [this video](https://github.com/disler/claude-code-hooks-mastery)
-
-The hook system intercepts Claude Code lifecycle events:
-
-- **`send_event.py`**: Core script that sends event data to the observability server
-  - Supports `--add-chat` flag for including conversation history
-  - Validates server connectivity before sending
-  - Handles all event types with proper error handling
-
-- **Event-specific hooks**: Each implements validation and data extraction
-  - `pre_tool_use.py`: Blocks dangerous commands, validates tool usage
-  - `post_tool_use.py`: Captures execution results and outputs
-  - `notification.py`: Tracks user interaction points
-  - `user_prompt_submit.py`: Logs user prompts, supports validation (v1.0.54+)
-  - `stop.py`: Records session completion with optional chat history
-  - `subagent_stop.py`: Monitors subagent task completion
-
-### 2. Server (`apps/server/`)
-
-Bun-powered TypeScript server with real-time capabilities:
-
-- **Database**: SQLite with WAL mode for concurrent access
-- **Endpoints**:
-  - `POST /events` - Receive events from agents
-  - `GET /events/recent` - Paginated event retrieval with filtering
-  - `GET /events/filter-options` - Available filter values
-  - `WS /stream` - Real-time event broadcasting
-- **Features**:
-  - Automatic schema migrations
-  - Event validation
-  - WebSocket broadcast to all clients
-  - Chat transcript storage
-
-### 3. Client (`apps/client/`)
-
-Vue 3 application with real-time visualization:
-
-- **Visual Design**:
-  - Dual-color system: App colors (left border) + Session colors (second border)
-  - Gradient indicators for visual distinction
-  - Dark/light theme support
-  - Responsive layout with smooth animations
-
-- **Features**:
-  - Real-time WebSocket updates
-  - Multi-criteria filtering (app, session, event type)
-  - Live pulse chart with session-colored bars and event type indicators
-  - Time range selection (1m, 3m, 5m) with appropriate data aggregation
-  - Chat transcript viewer with syntax highlighting
-  - Auto-scroll with manual override
-  - Event limiting (configurable via `VITE_MAX_EVENTS_TO_DISPLAY`)
-
-- **Live Pulse Chart**:
-  - Canvas-based real-time visualization
-  - Session-specific colors for each bar
-  - Event type emojis displayed on bars
-  - Smooth animations and glow effects
-  - Responsive to filter changes
-
-## 🔄 Data Flow
-
-1. **Event Generation**: Claude Code executes an action (tool use, notification, etc.)
-2. **Hook Activation**: Corresponding hook script runs based on `settings.json` configuration
-3. **Data Collection**: Hook script gathers context (tool name, inputs, outputs, session ID)
-4. **Transmission**: `send_event.py` sends JSON payload to server via HTTP POST
-5. **Server Processing**:
-   - Validates event structure
-   - Stores in SQLite with timestamp
-   - Broadcasts to WebSocket clients
-6. **Client Update**: Vue app receives event and updates timeline in real-time
-
-## 🎨 Event Types & Visualization
-
-| Event Type   | Emoji | Purpose               | Color Coding  | Special Display |
-| ------------ | ----- | --------------------- | ------------- | --------------- |
-| PreToolUse   | 🔧     | Before tool execution | Session-based | Tool name & details |
-| PostToolUse  | ✅     | After tool completion | Session-based | Tool name & results |
-| Notification | 🔔     | User interactions     | Session-based | Notification message |
-| Stop         | 🛑     | Response completion   | Session-based | Summary & chat transcript |
-| SubagentStop | 👥     | Subagent finished     | Session-based | Subagent details |
-| PreCompact   | 📦     | Context compaction    | Session-based | Compaction details |
-| UserPromptSubmit | 💬 | User prompt submission | Session-based | Prompt: _"user message"_ (italic) |
-
-### UserPromptSubmit Event (v1.0.54+)
-
-The `UserPromptSubmit` hook captures every user prompt before Claude processes it. In the UI:
-- Displays as `Prompt: "user's message"` in italic text
-- Shows the actual prompt content inline (truncated to 100 chars)
-- Summary appears on the right side when AI summarization is enabled
-- Useful for tracking user intentions and conversation flow
-
-## 🔌 Integration
-
-### For New Projects
-
-1. Copy the event sender:
-   ```bash
-   cp .claude/hooks/send_event.py YOUR_PROJECT/.claude/hooks/
-   ```
-
-2. Add to your `.claude/settings.json`:
-   ```json
-   {
-     "hooks": {
-       "PreToolUse": [{
-         "matcher": ".*",
-         "hooks": [{
-           "type": "command",
-           "command": "uv run .claude/hooks/send_event.py --source-app YOUR_APP --event-type PreToolUse"
-         }]
-       }]
-     }
-   }
-   ```
-
-### For This Project
-
-Already integrated! Hooks run both validation and observability:
-```json
-{
-  "type": "command",
-  "command": "uv run .claude/hooks/pre_tool_use.py"
-},
-{
-  "type": "command", 
-  "command": "uv run .claude/hooks/send_event.py --source-app cc-hooks-observability --event-type PreToolUse"
-}
-```
-
-## 🧪 Testing
+可选环境变量：
 
 ```bash
-# System validation
-./scripts/test-system.sh
-
-# Manual event test
-curl -X POST http://localhost:4000/events \
-  -H "Content-Type: application/json" \
-  -d '{
-    "source_app": "test",
-    "session_id": "test-123",
-    "hook_event_type": "PreToolUse",
-    "payload": {"tool_name": "Bash", "tool_input": {"command": "ls"}}
-  }'
+PASEO_AGENTS_DIR=/path/to/.paseo/agents
 ```
 
-## ⚙️ Configuration
+> 兼容脚本 `scripts/codex-bridge.py` 仍保留，仅用于调试/兼容；默认不随 `start-system.sh` 启动。  
+> 如需启用：`ENABLE_CODEX_BRIDGE=1 ./scripts/start-system.sh`
 
-### Environment Variables
+---
 
-Copy `.env.sample` to `.env` in the project root and fill in your API keys:
+## 主要脚本
 
-**Application Root** (`.env` file):
-- `ANTHROPIC_API_KEY` – Anthropic Claude API key (required)
-- `ENGINEER_NAME` – Your name (for logging/identification)
-- `GEMINI_API_KEY` – Google Gemini API key (optional)
-- `OPENAI_API_KEY` – OpenAI API key (optional)
-- `ELEVEN_API_KEY` – ElevenLabs API key (optional)
+- `./scripts/start-system.sh`：启动 server + client
+- `./scripts/reset-system.sh`：停止进程、可选清理数据库
+- `./scripts/test-system.sh`：基础联通性测试
+- `./scripts/backfill-codex-workspace.py`：历史数据补工作区信息
+- `./scripts/codex-bridge.py`：旧版外部 bridge
 
-**Client** (`.env` file in `apps/client/.env`):
-- `VITE_MAX_EVENTS_TO_DISPLAY=100` – Maximum events to show (removes oldest when exceeded)
+---
 
-### Server Ports
-
-- Server: `4000` (HTTP/WebSocket)
-- Client: `5173` (Vite dev server)
-
-## 🛡️ Security Features
-
-- Blocks dangerous commands (`rm -rf`, etc.)
-- Prevents access to sensitive files (`.env`, private keys)
-- Validates all inputs before execution
-- No external dependencies for core functionality
-
-## 📊 Technical Stack
-
-- **Server**: Bun, TypeScript, SQLite
-- **Client**: Vue 3, TypeScript, Vite, Tailwind CSS
-- **Hooks**: Python 3.8+, Astral uv, TTS (ElevenLabs or OpenAI), LLMs (Claude or OpenAI)
-- **Communication**: HTTP REST, WebSocket
-
-## 🔧 Troubleshooting
-
-### Hook Scripts Not Working
-
-If your hook scripts aren't executing properly, it might be due to relative paths in your `.claude/settings.json`. Claude Code documentation recommends using absolute paths for command scripts.
-
-**Solution**: Use the custom Claude Code slash command to automatically convert all relative paths to absolute paths:
+## 开发命令
 
 ```bash
-# In Claude Code, simply run:
-/convert_paths_absolute
+# server
+cd apps/server
+bun run dev
+bun run typecheck
+
+# client
+cd apps/client
+bun run dev
+bun run build
 ```
 
-This command will:
-- Find all relative paths in your hook command scripts
-- Convert them to absolute paths based on your current working directory
-- Create a backup of your original settings.json
-- Show you exactly what changes were made
+---
 
-This ensures your hooks work correctly regardless of where Claude Code is executed from.
+## 常见问题
 
-## Master AI Coding
-> And prepare for Agentic Engineering
+### 1) 为什么看不到 Codex 事件？
 
-Learn to code with AI with foundational [Principles of AI Coding](https://agenticengineer.com/principled-ai-coding?y=cchookobvs)
+- 确认 `~/.codex/sessions` 下存在 `rollout-*.jsonl`
+- 确认 server 已启动（`apps/server`）
 
-Follow the [IndyDevDan youtube channel](https://www.youtube.com/@indydevdan) for more AI coding tips and tricks.
+### 2) 为什么会话标题不对？
+
+- Codex 标题来自 `~/.codex/session_index.jsonl`
+- Paseo 标题来自 `~/.paseo/agents/**/*.json`
+- 标题缓存有短 TTL（几秒），稍等会自动刷新
+
+### 3) “归档线程”数据还在吗？
+
+- 归档不是删除，通常仍会保留本地索引与归档文件（例如 `~/.codex/archived_sessions`）
+
+---
+
+## 目录结构（核心）
+
+```text
+apps/
+  server/
+    src/index.ts
+    src/codexIngestor.ts
+    src/sessionThreadNames.ts
+    src/db.ts
+  client/
+    src/App.vue
+    src/components/PixelBoard.vue
+    src/components/SettingsPanel.vue
+    src/components/StatusOverview.vue
+.claude/
+scripts/
+```
+
+---
+
+## 致谢
+
+- 原始项目：`disler/claude-code-hooks-multi-agent-observability`
+- 本仓库聚焦于：多来源接入、任务化控制台、可观测体验优化
